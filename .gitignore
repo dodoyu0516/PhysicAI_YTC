@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+.ipynb_checkpoints/
+data/
+outputs/
+tmp/
+*.h5
+*.hdf5
+*.pt
+*.pth
+*.part
