@@ -1,0 +1,11 @@
+# Windows x64, Python 3.12. Separate environment; do NOT combine with requirements.txt.
+# Official torch-directml metadata requires precisely these torch/torchvision versions.
+torch-directml==0.2.5.dev240914
+torch==2.4.1
+torchvision==0.19.1
+numpy==1.26.4
+h5py==3.11.0
+scikit-learn==1.4.2
+matplotlib==3.9.2
+ipykernel==6.28.0
+nbformat==5.9.2

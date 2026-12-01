@@ -29,8 +29,22 @@ cd D:\PhysicAI\PhysicAI_YTC
 .\.venv\Scripts\python.exe download_dataset.py
 ```
 
-資料放在 `data/Galaxy10_DECals.h5`。下載失敗可重跑，會重新下載部分檔案；
+資料放在 `data/Galaxy10_DECals.h5`。下載失敗保留 .part；重跑會核對 16 MiB 區塊，最多三路並行補抓缺少或損壞的區塊；
 既有完整檔案 checksum 不符時會報錯，不會覆蓋原檔。
+
+### 圖片快取與訓練進度
+
+原始 HDF5 使用跨 555 張圖片的 gzip 區塊；逐張隨機讀取會反覆解壓，讓 GPU 等資料。
+兩份筆記本的資料單元現在透過共用的 `image_cache.py`，批次建立未壓縮 uint8 圖片快取。
+快取放在 `data/cache/`，額外占約 3.25 GiB 磁碟，兩份筆記本共用。
+原始 HDF5、每張圖片像素、標籤、索引和切分不變；resize、增強與標準化仍在 Dataset 執行。
+使用 memory map 按需讀取，不需要將所有圖片轉成 float32 常駐記憶體。
+
+首次建置顯示進度，後續核對快取資訊後直接重用。建置期間請勿讓兩份 notebook 同時建立快取。
+更新後請 **Restart Kernel，再由上往下執行**，避免沿用舊的 Dataset 或已部分訓練的模型。
+訓練與驗證會立即顯示起始訊息、第一批進度，之後約每 10 秒在 batch 結束時更新速度、ETA、
+累積 loss/accuracy 與 data wait（資料讀取加 CPU 前處理時間）。
+這是必要的資料讀取工具，不是先前移除的筆記本產生器或測試腳本。
 
 ## 在其他電腦建立獨立環境
 
@@ -47,7 +61,51 @@ py -3.12 -m venv .venv
 
 若僅使用 CPU，把 torch 安裝命令的 index-url 改成 `https://download.pytorch.org/whl/cpu`。
 `requirements.txt` 固定直接依賴版本；每次實驗會另外記錄實際執行環境。
-原始 CNN 基準不需要 torchvision；A–D 比較筆記本需要 torchvision 0.23.0（已加入 requirements）。不需要 astroNN。
+原始 CNN 基準不需要 torchvision；A–D 比較筆記本在此 CUDA 環境使用 torchvision 0.23.0（已加入 requirements）。DirectML 使用下節的獨立版本。不需要 astroNN。
+
+## Windows AMD Radeon 780M：DirectML 環境
+
+兩份 notebook 的第一個程式單元現在有 `DEVICE_PREFERENCE`：
+
+- `auto`（預設）：可用的 CUDA／ROCm → 已安裝的 DirectML → CPU，印出實際後端與名稱。
+- `directml`：明確要求 DirectML；未安裝或無可用裝置會報錯。
+- `cuda`／`rocm`／`cpu`：指定後端，指定的 GPU 後端不可用時不會默默退回 CPU。
+
+AMD ROCm 版 PyTorch 本來就沿用 `torch.cuda` API，並以 `torch.version.hip` 區別。
+Windows Radeon 780M 這裡採用 DirectML 路徑，不宣稱此型號具備官方 ROCm 支援。
+DirectML 需要不同版本：`torch-directml==0.2.5.dev240914` 要求 torch 2.4.1 和 torchvision 0.19.1。
+**請建立獨立環境，不要對此環境再安裝原本的 requirements.txt，也不要沿用 NVIDIA 的 .venv。**
+
+在朋友的 Windows PowerShell，先進入 clone 下來的專案資料夾，再執行：
+
+```powershell
+py -3.12 -m venv .venv-directml
+.\.venv-directml\Scripts\python.exe -m pip install --only-binary=:all: -r requirements-directml.txt
+.\.venv-directml\Scripts\python.exe -m ipykernel install --prefix .venv-directml --name physicai-directml --display-name "Python (PhysicAI DirectML)"
+```
+
+VS Code 開啟 notebook → Select Kernel → Python Environments → 選
+`.venv-directml\Scripts\python.exe`，Restart Kernel 後從頭執行。
+兩份 notebook 的 kernelspec 名稱仍是原始預設；朋友需手動選他自己的 interpreter。
+若列表有多個 DirectML adapters，可將 `GPU_INDEX` 設為列出的 Radeon 780M 編號。
+第一個單元應顯示 `Backend: directml` 與 AMD Radeon 780M，而非 CPU。
+驅動須支援 DirectX 12；有需要時先更新 AMD／電腦廠商提供的顯示驅動。
+
+DirectML 的裝置字串通常是 `privateuseone:0`，這不代表 CPU。
+預設 batch size 在 DirectML 下為 16（四組一致），原 CUDA 環境仍使用原設定。
+如果記憶體不足，可統一降為 8；不能只改某組卻不在報告揭露。
+DirectML 是預覽後端，部分運算可能回退 CPU；需在朋友的實機確認速度與相容性。
+此處不能保證 780M 和 RTX 4060 的速度相同，跨後端／PyTorch 版本也不保證相同實驗結果。
+環境輸出已記錄 backend、GPU、HIP／CUDA 與 DirectML 版本。
+checkpoint 使用 CPU tensors，載入後再搬到所選裝置，方便跨電腦使用。
+
+本機已用合成圖片驗證 CUDA、CPU 與 DirectML 的 CNN／ResNet 訓練、驗證及權重重載。
+DirectML 測試使用 RTX 4060 的 DirectX 後端，**不是 Radeon 780M 實機驗證**。
+測試中 Adam 的 `aten::lerp.Scalar_out` 會提示回退 CPU，流程仍可完成，但可能降低速度。
+
+官方來源：[PyTorch ROCm 語意](https://docs.pytorch.org/docs/2.8/notes/hip.html)、
+[Microsoft DirectML 安裝說明](https://learn.microsoft.com/en-us/windows/ai/directml/pytorch-windows)、
+[torch-directml 套件](https://pypi.org/project/torch-directml/)。
 
 ## A–D 比較與期末報告
 
@@ -69,7 +127,7 @@ patience=5、最低驗證 loss 選模。A 的標準化與原始筆記本不同�
 相同超參數是控制條件，不代表對每個模型已調到最佳。C−B 是整個架構的差異，
 不能單獨歸因於殘差。D 使用額外預訓練資料，需確認課程競賽規則。
 
-先讓原本 Galaxy10 下載完成，再由上往下執行新筆記本。若找到未完成 `.part` 會停止，
+先讓原本 Galaxy10 下載完成，再由上往下執行新筆記本。新版可接續修復未完成的 `.part`。請先停止舊版下載，
 避免與原下載同時寫同一檔案。正式訓練前會取得真正的 ImageNet 權重（約 45 MB），
 保存在 `data/torch_weights/`；不會在下載失敗時改用隨機模型替代 D。
 
@@ -120,7 +178,9 @@ outputs 被 gitignore：繳交前把選定的報告圖表與摘要放到 `report
 - `01_baseline_cnn.ipynb`：基礎 CNN 的教學與訓練流程。
 - `02_abcd_comparison_report.ipynb`：A–D 實驗比較與期末報告。
 - `download_dataset.py`：兩份筆記本使用的資料下載與校驗工具，請保留。
+- `image_cache.py`：兩份筆記本共用的無損磁碟快取，避免每輪反覆解壓 HDF5，請保留。
 - `requirements.txt`：環境套件需求。
+- `requirements-directml.txt`：Windows AMD／DirectML 的獨立環境需求，不能與原 requirements 混裝。
 - `.gitignore`：排除本機環境、資料集、模型權重與暫存檔。
 
 直接在 notebook 編輯與執行模型程式，不需要額外的筆記本產生器或流程測試腳本。
