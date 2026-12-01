@@ -40,14 +40,47 @@ cd D:\PhysicAI\PhysicAI_YTC
 
 ```powershell
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cu126
+.\.venv\Scripts\python.exe -m pip install torch==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cu126
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m ipykernel install --prefix .venv --name physicai-ytc --display-name "Python (PhysicAI YTC)"
 ```
 
 若僅使用 CPU，把 torch 安裝命令的 index-url 改成 `https://download.pytorch.org/whl/cpu`。
 `requirements.txt` 固定直接依賴版本；每次實驗會另外記錄實際執行環境。
-本基準不需要 torchvision 或 astroNN。
+原始 CNN 基準不需要 torchvision；A–D 比較筆記本需要 torchvision 0.23.0（已加入 requirements）。不需要 astroNN。
+
+## A–D 比較與期末報告
+
+[`02_abcd_comparison_report.ipynb`](02_abcd_comparison_report.ipynb) 包含作業要求對照、
+領域背景、資料結構與視覺化、模型架構、實驗設計、訓練、最終結果表、
+配對消融、逐類分析、討論模板，以及 15 分鐘口頭報告規劃／繳交清單。
+
+| 組別 | 模型 | 預訓練 | 增強 |
+|---|---|---|---|
+| A | 基礎 CNN | 無 | 無 |
+| B | 相同 CNN | 無 | 90 度倍數旋轉與翻轉 |
+| C | ResNet-18 | 無 | 與 B 相同 |
+| D | ResNet-18，全模型微調 | ImageNet-1K | 與 C 相同 |
+
+四組統一 128×128、ImageNet mean/std、batch=32、Adam lr=0.001、25 epochs 上限、
+patience=5、最低驗證 loss 選模。A 的標準化與原始筆記本不同，因此 A 也會重新訓練，
+不可直接沿用舊分數。切分 seed=42 且演算法與原筆記本相同。
+`train_seeds=[42]` 可改成 `[42,43,44]`；資料切分不隨訓練 seed 改變。
+相同超參數是控制條件，不代表對每個模型已調到最佳。C−B 是整個架構的差異，
+不能單獨歸因於殘差。D 使用額外預訓練資料，需確認課程競賽規則。
+
+先讓原本 Galaxy10 下載完成，再由上往下執行新筆記本。若找到未完成 `.part` 會停止，
+避免與原下載同時寫同一檔案。正式訓練前會取得真正的 ImageNet 權重（約 45 MB），
+保存在 `data/torch_weights/`；不會在下載失敗時改用隨機模型替代 D。
+
+輸出位於 `outputs/comparison_ad_時間/`，包括各組權重、預測、學習曲線、
+混淆矩陣、`comparison_summary.csv`、`paired_ablations.csv` 與 `results_summary.md`。
+模板尚需填隊名、成員、分工與實驗後的討論，並另做簡報與依老師規定提交。
+outputs 被 gitignore：繳交前把選定的報告圖表與摘要放到 `report_assets/` 再 commit，
+不要把只有模板而沒有結果的 notebook 當作已完成報告。
+
+只重新執行訓練單元會因目錄已存在而停止，避免覆蓋既有結果。
+新一輪實驗請從設定／setup 開始順序執行；此版本沒有斷點續訓。
 
 ## 基準設計
 
@@ -82,18 +115,16 @@ py -3.12 -m venv .venv
 模型權重與資料不進 Git。這份初始筆記本不包含正式 Galaxy10 訓練成績。
 固定 seed 與 deterministic cuDNN 設定可減少隨機差異，跨硬體／版本仍可能不同。
 
-## 流程檢查
+## 專案檔案
 
-```powershell
-.\.venv\Scripts\python.exe -X utf8 smoke_check.py
-```
+- `01_baseline_cnn.ipynb`：基礎 CNN 的教學與訓練流程。
+- `02_abcd_comparison_report.ipynb`：A–D 實驗比較與期末報告。
+- `download_dataset.py`：兩份筆記本使用的資料下載與校驗工具，請保留。
+- `requirements.txt`：環境套件需求。
+- `.gitignore`：排除本機環境、資料集、模型權重與暫存檔。
 
-使用暫存的合成影像執行所有程式單元，確認資料切分、梯度更新、驗證選模、
-checkpoint 重載、報表和圖片輸出；同時檢查下載檔案的 checksum 保護。
-這不是 Galaxy10 的效能測試，合成結果不保留為正式成績，也不污染正式切分。
-
-`build_notebook.py` 是初始筆記本的產生器。直接編輯 ipynb 後不要隨意重跑它，
-否則會覆寫筆記本；若使用產生器維護，請先同步修改其中的單元內容。
+直接在 notebook 編輯與執行模型程式，不需要額外的筆記本產生器或流程測試腳本。
+兩份筆記本建立時已用合成資料驗證主要流程；該驗證不代表正式 Galaxy10 成績。
 
 ## 參考資料
 
